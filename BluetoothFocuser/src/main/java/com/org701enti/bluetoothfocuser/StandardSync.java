@@ -440,7 +440,8 @@ public class StandardSync {
         return YamlCharacteristicUuids;
     }
 
-    public InputStream getYamlServiceUuids() {
+    public InputStream getYamlServiceUuids() throws IOException {
+        YamlServiceUuids.reset();
         return YamlServiceUuids;
     }
 

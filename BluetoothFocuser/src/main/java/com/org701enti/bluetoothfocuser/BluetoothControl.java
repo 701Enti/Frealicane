@@ -77,6 +77,7 @@ public class BluetoothControl {
                 List<BluetoothGattCharacteristic> listCharacteristics = callback.getThisServiceAllCharacteristicsBluetoothGatt(this.deviceSha256, listServices.get(s));
                 if (listCharacteristics != null) {
                     //遍历存储角标为s的服务的所有特征
+                    Log.w(TAG, "BluetoothControl: 发现服务 - " + StandardSync.getBluetoothSimplifiedUuid(listServices.get(s).getUuid(), true, true) + " - 特征数量 - " + listCharacteristics.size());
                     for (int c = 0; c < listCharacteristics.size(); c++) {
                         //先创建基本模型(初步构造)
                         ControlBasicModelBluetooth model = new ControlBasicModelBluetooth(listServices.get(s).getUuid(), listCharacteristics.get(c).getUuid());
@@ -87,11 +88,12 @@ public class BluetoothControl {
                             int checkResult = controlRead(model);
                             if(checkResult != StandardSync.RESULT_OK){
                                 if(this.deviceName!=null){
-                                    Log.e(TAG, "BluetoothControl: 断言失败 - "+this.deviceName+" - "+StandardSync.stringOf(checkResult));
+                                    Log.e(TAG, "BluetoothControl: 读取时发现异常 - "+this.deviceName+" - "+StandardSync.stringOf(checkResult));
                                 }
                                 else {
-                                    Log.e(TAG, "BluetoothControl: 断言失败 - "+this.deviceSha256+" - "+StandardSync.stringOf(checkResult));
+                                    Log.e(TAG, "BluetoothControl: 检查时发现异常 - "+this.deviceSha256+" - "+StandardSync.stringOf(checkResult));
                                 }
+
                             }
                             else {
                                 //等待读取完成

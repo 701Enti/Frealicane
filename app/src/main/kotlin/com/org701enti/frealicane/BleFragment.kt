@@ -736,6 +736,7 @@ class BleFragment() : Fragment() {
                                         if (request.url.host?.endsWith("bing.com") == true) {
                                             return false
                                         }
+                                        dialog.dismiss()
                                         CustomTabsIntent.Builder().build()
                                             .launchUrl(requireActivity(), request.url)
                                         Toast.makeText(

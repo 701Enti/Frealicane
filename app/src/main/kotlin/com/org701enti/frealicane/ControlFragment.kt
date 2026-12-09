@@ -23,7 +23,11 @@ package com.org701enti.frealicane
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.PorterDuffColorFilter
 import android.os.Bundle
+import android.util.Log
+import android.util.SparseArray
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -31,11 +35,15 @@ import android.webkit.WebView
 import android.widget.BaseAdapter
 import android.widget.GridView
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import com.org701enti.bluetoothfocuser.BluetoothUI
 import com.org701enti.bluetoothfocuser.BluetoothUI.InnerUiUnit
 import com.org701enti.bluetoothfocuser.ControlBase
 import com.org701enti.bluetoothfocuser.StandardSync
+import com.org701enti.frealicane.core.datastore.DarkModeSetting
 import com.org701enti.frealicane.utils.ViewConfigUtils
 import java.net.URI
 import java.net.URL
@@ -46,7 +54,7 @@ import java.net.URL
  * create an instance of this fragment.
  */
 class ControlFragment : Fragment() {
-    var logTag: String = "ControlFragment"
+    var TAG: String = "ControlFragment"
 
     //运行需求
     var controlFragmentRunWant: ControlFragmentRunWant? = null
@@ -130,7 +138,7 @@ class ControlFragment : Fragment() {
                 setVisibilityInnerUiConsole(View.VISIBLE)
                 setVisibilityWebPageConsole(View.GONE)
                 bluetoothInnerUiAdapter.selectShowAccording(
-                    base.bluetoothUI?.dataList,base
+                    base.bluetoothUI?.dataList, base
                 )
                 setAdapterBluetoothInnerUi()
             }
@@ -205,23 +213,25 @@ class ControlFragment : Fragment() {
 
     ////[GridView适配器]蓝牙内部生成式UI适配器,用于Grid展示的适配
     inner class BluetoothInnerUiAdapter : BaseAdapter() {
-        private var unitList: MutableList<Any> = emptyList<Any>().toMutableList()//显示数据列表
-        private var controlBase :ControlBase? = null
+        private var unitDataList: MutableList<Any> = emptyList<Any>().toMutableList()//显示数据列表
+        private val unitViewList: SparseArray<View> = SparseArray()//显示视图列表,用于缓存已经制作的view
+        private var controlBase: ControlBase? = null
 
         /**
          * 设置显示数据列表
          * [要求列表中每个Object都是BluetoothUI.InnerUiUnit实例,这样每个条目对应一个小控件,即GridView中一个子单元]
-         * @param unitList 显示是依据什么数据,提供显示数据列表,可随时切换,切换后立即更新
+         * @param unitDataList 显示是依据什么数据,提供显示数据列表,可随时切换,切换后立即更新
          * @param controlBase controlBase实例
          */
-        fun selectShowAccording(unitList: MutableList<Any>?,controlBase: ControlBase?) {
-            this.unitList = (unitList ?: emptyList()).toMutableList()
+        fun selectShowAccording(unitDataList: MutableList<Any>?, controlBase: ControlBase?) {
+            this.unitViewList.clear()
+            this.unitDataList = (unitDataList ?: emptyList()).toMutableList()
             this.notifyDataSetChanged()
             this.controlBase = controlBase
         }
 
         override fun getCount(): Int {
-            return unitList.size //GridView需要条目数量,条目数量为数据列表中的实例个数
+            return unitDataList.size //GridView需要条目数量,条目数量为数据列表中的实例个数
         }
 
         override fun getItem(position: Int): Any? {
@@ -239,8 +249,49 @@ class ControlFragment : Fragment() {
             //如果已经制作了,使用之前的
             //对每个之前未制作的控件都会制作并设置布局参数
             if (!isAdded) return null
-            val unit = unitList[position] as InnerUiUnit
-            return convertView ?: unit.makeUnitView(controlBase?.bluetoothControl,null, false, requireActivity()) //提供view实例
+
+            if (unitViewList[position] != null) {
+                return unitViewList[position]
+            }
+
+            val unit = unitDataList[position] as InnerUiUnit
+            val unitView =
+                unit.makeUnitView(controlBase?.bluetoothControl, null, false, requireActivity())
+
+            val targetIcon = unitView?.findViewById<ImageView>(com.org701enti.bluetoothfocuser.R.id.control_target_icon)
+            targetIcon?.imageTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(requireActivity(), R.color.icon_color)
+            )
+
+            val inflater = LayoutInflater.from(context)
+            val containerView = inflater.inflate(R.layout.control_item_container, null, false)
+            val host = containerView.findViewById<LinearLayout?>(R.id.container_host)
+            host?.addView(unitView)
+
+            containerView.setOnLongClickListener {
+                unit.controlWay++
+                if (unit.controlWay >= BluetoothUI.CONTROL_WAY_MAX) {
+                    unit.controlWay = BluetoothUI.CONTROL_WAY_MIN + 1
+                }
+                Log.i(TAG, "getView: 切换控制方式,当前为${unit.controlWay}")
+                val newUnitView =
+                    unit.makeUnitView(controlBase?.bluetoothControl, null, false, requireActivity())
+
+                val targetIcon = newUnitView?.findViewById<ImageView>(com.org701enti.bluetoothfocuser.R.id.control_target_icon)
+                targetIcon?.imageTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(requireActivity(), R.color.icon_color)
+                )
+
+                val host = it.findViewById<LinearLayout?>(R.id.container_host)
+                host?.removeAllViews()
+                host?.addView(newUnitView)
+                true
+            }
+
+            Log.i(TAG, "getView: 创建新的UI单元,位置:$position")
+
+            unitViewList[position] = containerView
+            return containerView
         }
     }
 

@@ -243,22 +243,27 @@ public class BluetoothGuess {
             }
             int intSimplifiedUuid = Integer.parseInt(stringSimplifiedUuid,16);
 
-            //获取第一个服务的简化16位UUID的值即映射偏移量
+            //获取文件中定义的第一个服务的简化16位UUID的值即映射偏移量
             StandardSync.YamlResolver resolver = standardSync.new YamlResolver(standardSync.getYamlServiceUuids());
-            Integer integerOffset = (Integer)
+            Integer firstUuid = (Integer)
                     resolver
                             .enterThisMapList("uuids")
                             .getResultList()
                             .get(0).get("uuid");
 
             //计算id的值
-            assert integerOffset != null;
-            id = intSimplifiedUuid - integerOffset;
+            if (firstUuid == null) {
+                throw new NullPointerException("yaml配置中第一个uuid读取为null");
+            }
+            id = intSimplifiedUuid - firstUuid;
+
+            Log.d(TAG, "firstUuid: " + firstUuid + " serviceUuid: " + serviceUuid + " intSimplifiedUuid: " + intSimplifiedUuid +  " -> serviceId: " + id);
+
             return id;
-        } catch (AssertionError | NullPointerException | IndexOutOfBoundsException |
-                 NumberFormatException e) {
+        } catch (NullPointerException | IndexOutOfBoundsException |
+                 NumberFormatException | IOException e) {
             Log.w(TAG, "serviceId: 推测时出现问题,因为:", e);
-            return id;
+            return -1;
         }
     }
 
@@ -280,22 +285,27 @@ public class BluetoothGuess {
             }
             int intSimplifiedUuid = Integer.parseInt(stringSimplifiedUuid,16);
 
-            //获取第一个特征的简化16位UUID的值即映射偏移量
+            //获取文件中定义的第一个特征的简化16位UUID的值即映射偏移量
             StandardSync.YamlResolver resolver = standardSync.new YamlResolver(standardSync.getYamlCharacteristicUuids());
-            Integer integerOffset = (Integer)
+            Integer firstUuid = (Integer)
                     resolver
                             .enterThisMapList("uuids")
                             .getResultList()
                             .get(0).get("uuid");
 
             //计算id的值
-            assert integerOffset != null;
-            id = intSimplifiedUuid - integerOffset;
+            if (firstUuid == null) {
+                throw new NullPointerException("yaml配置中第一个uuid读取为null");
+            }
+            id = intSimplifiedUuid - firstUuid;
+
+            Log.d(TAG, "firstUuid: " + firstUuid + " characteristicUuid: " + characteristicUuid + " intSimplifiedUuid: " + intSimplifiedUuid +  " -> characteristicId: " + id);
+
             return id;
-        } catch (AssertionError | NullPointerException | IndexOutOfBoundsException |
+        } catch (NullPointerException | IndexOutOfBoundsException |
                  NumberFormatException | IOException e) {
             Log.w(TAG, "characteristicId: 推测时出现问题,因为:", e);
-            return id;
+            return -1;
         }
     }
 

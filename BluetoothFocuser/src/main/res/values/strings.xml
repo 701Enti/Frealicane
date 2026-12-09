@@ -36,4 +36,6 @@
     <string name="connected_chinese">已连接</string>
     <string name="control_plate_deployed">控制面板部署完成</string>
     <string name="not_support_control_chinese">不支持的控制</string>
+    <string name="click_here_to_edit_chinese">点击此处编辑内容</string>
+    <string name="send_chinese">发送</string>
 </resources>
