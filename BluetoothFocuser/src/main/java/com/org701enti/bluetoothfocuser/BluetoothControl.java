@@ -22,8 +22,10 @@
 
 package com.org701enti.bluetoothfocuser;
 
+import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.util.Log;
 
@@ -32,7 +34,6 @@ import androidx.annotation.NonNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -49,10 +50,11 @@ public class BluetoothControl {
     public BluetoothGattDataAccessCallback callback;//数据请求回调
     private BluetoothGuess bluetoothGuess = null;//未知猜测,直接用于对应设备未知数据猜测和收集
 
+    private BluetoothGatt gatt = null; //蓝牙BLE-GATT实例
 
 
     /**
-     * 构造方法
+     * BluetoothControl启动控制部署
      *
      * @param deviceSha256 连接的蓝牙设备广播数据的SHA-256校验码,即操作gatt实例以进行蓝牙相关控制的确认凭证
      * @param callback     蓝牙GATT数据请求回调,该回调必须具备访问对应控制设备的资源的能力,并且没有资源冲突问题
@@ -61,7 +63,7 @@ public class BluetoothControl {
         this.deviceSha256 = deviceSha256;
         this.deviceName = deviceName;
         this.callback = callback;
-        this.bluetoothGuess = new BluetoothGuess(callback.getStandardSync());
+        this.bluetoothGuess = new BluetoothGuess(callback.provideStandardSync());
 
         new Thread(() -> {
             //遍历存储设备所有特征到controlModelList
@@ -75,6 +77,7 @@ public class BluetoothControl {
                 List<BluetoothGattCharacteristic> listCharacteristics = callback.getThisServiceAllCharacteristicsBluetoothGatt(this.deviceSha256, listServices.get(s));
                 if (listCharacteristics != null) {
                     //遍历存储角标为s的服务的所有特征
+                    Log.w(TAG, "BluetoothControl: 发现服务 - " + StandardSync.getBluetoothSimplifiedUuid(listServices.get(s).getUuid(), true, true) + " - 特征数量 - " + listCharacteristics.size());
                     for (int c = 0; c < listCharacteristics.size(); c++) {
                         //先创建基本模型(初步构造)
                         ControlBasicModelBluetooth model = new ControlBasicModelBluetooth(listServices.get(s).getUuid(), listCharacteristics.get(c).getUuid());
@@ -85,11 +88,12 @@ public class BluetoothControl {
                             int checkResult = controlRead(model);
                             if(checkResult != StandardSync.RESULT_OK){
                                 if(this.deviceName!=null){
-                                    Log.e(TAG, "BluetoothControl: 断言失败 - "+this.deviceName+" - "+StandardSync.stringOf(checkResult));
+                                    Log.e(TAG, "BluetoothControl: 读取时发现异常 - "+this.deviceName+" - "+StandardSync.stringOf(checkResult));
                                 }
                                 else {
-                                    Log.e(TAG, "BluetoothControl: 断言失败 - "+this.deviceSha256+" - "+StandardSync.stringOf(checkResult));
+                                    Log.e(TAG, "BluetoothControl: 检查时发现异常 - "+this.deviceSha256+" - "+StandardSync.stringOf(checkResult));
                                 }
+
                             }
                             else {
                                 //等待读取完成
@@ -128,10 +132,10 @@ public class BluetoothControl {
      * @return 结果码, 通过StandardSync.RESULT_...以枚举对比(+OK:设备通讯环境正常,+FAIL_DEVICE_CHANGED:连接设备已切换,+FAIL_DEVICE_STATE:当前设备不是可通讯状态)
      */
     public int deviceStatusCheck() {
-        if (!callback.isEqualDeviceSha256(this.deviceSha256)) {
+        if (!callback.isDeviceSha256EqualsTo(this.deviceSha256)) {
             return StandardSync.RESULT_FAIL_DEVICE_CHANGED;
         }
-        if (callback.getGattState() != BluetoothGatt.STATE_CONNECTED) {
+        if (callback.requireGattState() != BluetoothGatt.STATE_CONNECTED) {
             return StandardSync.RESULT_FAIL_DEVICE_STATE;
         }
 
@@ -156,7 +160,7 @@ public class BluetoothControl {
      * @param index 模型在内部列表的索引位置
      * @return 控制模型, 不存在/异常 = null
      */
-    public ControlBasicModelBluetooth search(int index) {
+    public ControlBasicModelBluetooth searchBasicModel(int index) {
         if (deviceStatusCheck() == StandardSync.RESULT_OK) {
             return controlModelList.get(index);
         }
@@ -171,7 +175,7 @@ public class BluetoothControl {
      * @param uuidCharacteristic 特征UUID
      * @return 控制模型, 不存在/异常 = null
      */
-    public ControlBasicModelBluetooth search(UUID uuidService, UUID uuidCharacteristic) {
+    public ControlBasicModelBluetooth searchBasicModel(UUID uuidService, UUID uuidCharacteristic) {
         if (deviceStatusCheck() == StandardSync.RESULT_OK) {
             for (ControlBasicModelBluetooth model : controlModelList) {
                 if (model.getUuidService() == uuidService && model.getUuidCharacteristic() == uuidCharacteristic) {
@@ -195,16 +199,16 @@ public class BluetoothControl {
         if (data == null) {
             return StandardSync.RESULT_FAIL_PARAM;
         }
-        if (!callback.isEqualDeviceSha256(this.deviceSha256)) {
+        if (!callback.isDeviceSha256EqualsTo(this.deviceSha256)) {
             return StandardSync.RESULT_FAIL_DEVICE_CHANGED;
         }
-        if (callback.getGattState() != BluetoothGatt.STATE_CONNECTED) {
+        if (callback.requireGattState() != BluetoothGatt.STATE_CONNECTED) {
             return StandardSync.RESULT_FAIL_DEVICE_STATE;
         }
 
         //尝试获取模型
         ControlBasicModelBluetooth model = null;
-        model = search(index);
+        model = searchBasicModel(index);
         if (model == null) {
             return StandardSync.RESULT_FAIL_CHARACTERISTIC_NOT_EXIST;
         }
@@ -237,16 +241,16 @@ public class BluetoothControl {
         if (data == null) {
             return StandardSync.RESULT_FAIL_PARAM;
         }
-        if (!callback.isEqualDeviceSha256(this.deviceSha256)) {
+        if (!callback.isDeviceSha256EqualsTo(this.deviceSha256)) {
             return StandardSync.RESULT_FAIL_DEVICE_CHANGED;
         }
-        if (callback.getGattState() != BluetoothGatt.STATE_CONNECTED) {
+        if (callback.requireGattState() != BluetoothGatt.STATE_CONNECTED) {
             return StandardSync.RESULT_FAIL_DEVICE_STATE;
         }
 
         //尝试获取模型
         ControlBasicModelBluetooth model = null;
-        model = search(uuidService, uuidCharacteristic);
+        model = searchBasicModel(uuidService, uuidCharacteristic);
         if (model == null) {
             return StandardSync.RESULT_FAIL_CHARACTERISTIC_NOT_EXIST;
         }
@@ -280,10 +284,10 @@ public class BluetoothControl {
         if (model == null || data == null) {
             return StandardSync.RESULT_FAIL_PARAM;
         }
-        if (!callback.isEqualDeviceSha256(this.deviceSha256)) {
+        if (!callback.isDeviceSha256EqualsTo(this.deviceSha256)) {
             return StandardSync.RESULT_FAIL_DEVICE_CHANGED;
         }
-        if (callback.getGattState() != BluetoothGatt.STATE_CONNECTED) {
+        if (callback.requireGattState() != BluetoothGatt.STATE_CONNECTED) {
             return StandardSync.RESULT_FAIL_DEVICE_STATE;
         }
 
@@ -355,10 +359,10 @@ public class BluetoothControl {
         if (model == null) {
             return StandardSync.RESULT_FAIL_PARAM;
         }
-        if (!callback.isEqualDeviceSha256(this.deviceSha256)) {
+        if (!callback.isDeviceSha256EqualsTo(this.deviceSha256)) {
             return StandardSync.RESULT_FAIL_DEVICE_CHANGED;
         }
-        if (callback.getGattState() != BluetoothGatt.STATE_CONNECTED) {
+        if (callback.requireGattState() != BluetoothGatt.STATE_CONNECTED) {
             return StandardSync.RESULT_FAIL_DEVICE_STATE;
         }
 
@@ -400,6 +404,33 @@ public class BluetoothControl {
     }
 
 
+    /**
+     * (立即生效)启用Notify
+     *
+     * @param model 控制模型
+     * @return 检查结果码, 通过StandardSync.RESULT_...以枚举对比,这里只是发送前的检查结果,不是最终读取结果标识
+     */
+    @SuppressLint("MissingPermission")
+    public int controlEnableNotify(ControlBasicModelBluetooth model) {
+        if(gatt == null) return StandardSync.RESULT_FAIL_DEVICE_STATE;
+
+        //配置GATT
+        BluetoothGattService service = gatt.getService(model.getUuidService());
+        if(service == null)return StandardSync.RESULT_FAIL_SERVICE_NOT_EXIST;
+        BluetoothGattCharacteristic characteristic = service.getCharacteristic(model.getUuidCharacteristic());
+        if(characteristic == null)return StandardSync.RESULT_FAIL_CHARACTERISTIC_NOT_EXIST;
+        gatt.setCharacteristicNotification(characteristic,true);
+
+        //写入CCCD
+        BluetoothGattDescriptor descriptor = characteristic.getDescriptor(StandardSync.CCCD_UUID);
+        if(descriptor != null){
+            descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            gatt.writeDescriptor(descriptor);
+        }
+
+        return StandardSync.RESULT_OK;
+    }
+
     public BluetoothGuess getBluetoothGuess() {
         return bluetoothGuess;
     }
@@ -412,24 +443,32 @@ public class BluetoothControl {
         return deviceSha256;
     }
 
+    public BluetoothGatt getGatt() {
+        return gatt;
+    }
+
+    public void setGatt(BluetoothGatt gatt) {
+        this.gatt = gatt;
+    }
+
     /**
      * 蓝牙GATT数据请求回调
      */
     public interface BluetoothGattDataAccessCallback {
 
         /**
-         * 获取StandardSync实例
-         *
-         * @return StandardSync实例
+         * 提供StandardSync(不能为null)
+         * @return StandardSync实例(不为null)
          */
-        public StandardSync getStandardSync();
+        @NonNull
+        public StandardSync provideStandardSync();
 
         /**
          * 获取GATT的状态
          *
          * @return GATT的状态
          */
-        public int getGattState();
+        public int requireGattState();
 
         /**
          * 判断存储的设备的广播数据的SHA-256校验码是否与当前连接的一致
@@ -437,7 +476,7 @@ public class BluetoothControl {
          * @param deviceSha256 设备的广播数据的SHA-256校验码
          * @return true = 一致
          */
-        boolean isEqualDeviceSha256(String deviceSha256);
+        boolean isDeviceSha256EqualsTo(String deviceSha256);
 
         /**
          * 当BluetoothControl构造完成,将调用该方法

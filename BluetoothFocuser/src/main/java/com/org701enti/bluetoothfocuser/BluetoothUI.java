@@ -1,6 +1,8 @@
 package com.org701enti.bluetoothfocuser;
 
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -8,12 +10,22 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+import com.kekstudio.pianochartview.PianoChartView;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -22,9 +34,10 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BluetoothUI {
 
@@ -32,36 +45,22 @@ public class BluetoothUI {
 
     private int frameworkType;//控制框架类型,通过StandardSync.FRAMEWORK_ ... 以继续选择
     private List<Object> dataList = new ArrayList<>();//数据列表,可以是列表InnerUiUnit等,视frameworkType而定
-    private BluetoothControl bluetoothControl = null;
+    private BluetoothControl bluetoothControl;
     private URI uriLink = null;//uri链接
     private URL urlLink = null;//url链接
 
-    //未知的控制方式 0
-    public final static int CONTROL_WAY_UNKNOWN = 0;
-
-    //输入式 1 - 10
-    public final static int CONTROL_WAY_INPUT_BYTE = 1;//输入数据大小占一个字节
-    public final static int CONTROL_WAY_INPUT_BYTES = 2;//输入数据大小占多个字节
-    public final static int CONTROL_WAY_INPUT_TEXT = 3;//输入文本
-
-    //结构式 11 - 20
-    public final static int CONTROL_WAY_STRUCT = 11;//结构化数据
-
-    //按钮式 21 - 30
-    public final static int CONTROL_WAY_BUTTON_ONE = 21;//一个按钮
-    public final static int CONTROL_WAY_BUTTONS_MAP_BYTE_BIN = 22;//一组按钮,只控制一个字节,每个按钮对应一个位
-    public final static int CONTROL_WAY_BUTTONS_MAP_BYTES_BIN = 23;//一组按钮,控制多个字节,每个按钮对应一个位
-
-    //开关式 41 - 50
-    public final static int CONTROL_WAY_SWITCH_ONE = 41;//一个开关
-    public final static int CONTROL_WAY_SWITCHES_MAP_BYTE_BIN = 42;//一组开关,只控制一个字节,每个开关对应一个位
-    public final static int CONTROL_WAY_SWITCHES_MAP_BYTES_BIN = 43;//一组开关,控制多个字节,每个开关对应一个位
-
-    //选项式 61 - 70
-    public final static int CONTROL_WAY_SELECT_PATTERN_VALUE = 61;//选择预设的典型值
-
-    //滑动式 81 - 90
-    public final static int CONTROL_WAY_SLIDE_FREE_FADER_ONE = 81;//一个自由推子
+    public final static int CONTROL_WAY_MIN = 0;//最小值，不应该为这个值
+    public final static int CONTROL_WAY_UNKNOWN = 1;//未知的控制方式
+    public final static int CONTROL_WAY_SLIDE_FREE_FADER_ONE = 2;//一个自由推子
+    public final static int CONTROL_WAY_SWITCH_ONE = 3;//一个开关
+    public final static int CONTROL_WAY_BUTTON_ONE = 4;//一个按钮
+    public final static int CONTROL_WAY_INPUT_TEXT = 5;//文本输入框
+    public final static int CONTROL_WAY_SELECT_PATTERN_VALUE = 6;//选择预设的典型值
+    public final static int CONTROL_WAY_INPUT_BYTE = 7;//输入数据大小占一个字节
+    public final static int CONTROL_WAY_INPUT_BYTES = 8;//输入数据大小占多个字节
+    public final static int CONTROL_WAY_STRUCT = 9;//结构化数据
+    public final static int CONTROL_WAY_BLE_MIDI = 10;//标准蓝牙MIDI
+    public final static int CONTROL_WAY_MAX = 11;//最大值，不应该为这个值
 
     /**
      * 内部生成式UI框架构造方法(frameworkType = FRAMEWORK_INNER_UI - 通过基本控制模型列表生成UI数据)
@@ -74,24 +73,27 @@ public class BluetoothUI {
         this.bluetoothControl = bluetoothControl;
         //尝试根据BluetoothControl数据,创建数据列表,并生成UI及其控制绑定
         for (int i = 0; i <= this.bluetoothControl.getMaxIndex(); i++) {
-            ControlBasicModelBluetooth controlModel = bluetoothControl.search(i);
+            ControlBasicModelBluetooth controlModel = bluetoothControl.searchBasicModel(i);
             if (controlModel != null) {
                 BluetoothGuess guess = this.bluetoothControl.getBluetoothGuess();
-                int controlWay = guess.controlWayByDataType(controlModel.getDataType());//通过DataType猜测controlWay
+
+                int controlWay = guess.controlWayByCharacteristicUuid(controlModel.getUuidCharacteristic());//通过特征UUID猜测
+                if (controlWay == CONTROL_WAY_UNKNOWN) {
+                    controlWay = guess.controlWayByDataType(controlModel.getDataType());//通过DataType猜测controlWay
+                }
                 int serviceId = guess.serviceId(controlModel.getUuidService());//推测服务ID
                 int characteristicId = guess.characteristicId(controlModel.getUuidCharacteristic());//推测特征ID
                 //生成对应UI控制单元
-                InnerUiUnit unit = new InnerUiUnit(i,controlWay,serviceId,characteristicId);
+                InnerUiUnit unit = new InnerUiUnit(i, controlWay, serviceId, characteristicId);
                 //保存到数据列表
                 this.dataList.add(i, unit);
             }
         }
 
-        if(bluetoothControl.getDeviceName()!=null){
-            Log.i(TAG, "就绪,使用内部生成式UI,共计 "+dataList.size()+" 个控件单元 - " +bluetoothControl.getDeviceName());
-        }
-        else {
-            Log.i(TAG, "就绪,使用内部生成式UI,共计 "+dataList.size()+" 个控件单元 - " +bluetoothControl.getDeviceSha256());
+        if (bluetoothControl.getDeviceName() != null) {
+            Log.i(TAG, "就绪,使用内部生成式UI,共计 " + dataList.size() + " 个控件单元 - " + bluetoothControl.getDeviceName());
+        } else {
+            Log.i(TAG, "就绪,使用内部生成式UI,共计 " + dataList.size() + " 个控件单元 - " + bluetoothControl.getDeviceSha256());
         }
     }
 
@@ -122,25 +124,32 @@ public class BluetoothUI {
     }
 
     /**
-     * (请使用UI线程调用)配置自由单个推子控件的视图,包括与BluetoothControl的回调式调度配置
+     * (请使用UI线程调用)配置自由单个推子,包括与BluetoothControl的回调式调度配置
      *
-     * @param view    自由单个推子控件的视图,需要外部预先通过inflater加载好XML视图
+     * @param view    控件的视图,需要外部预先通过inflater加载好XML视图
      * @param unit    这个控件的数据保存在的InnerUiUnit实例
      * @param context 上下文,需要是有Assets访问能力的Activity Fragment等,Assets需要有特定文件资源提供
      */
-    public void ViewConfigSlideFreeFaderOne(View view, InnerUiUnit unit, Context context) {
+    public void ConfigSlideFreeFaderOne(View view, InnerUiUnit unit, Context context) {
         if (view == null || unit == null || context == null) {
+            Log.e(TAG, "ConfigSlideFreeFaderOne: 参数错误");
             return;
         }
         //获取数据源
-        ControlBasicModelBluetooth model = this.bluetoothControl.search(unit.getIndexControlModel());
+        ControlBasicModelBluetooth model = this.bluetoothControl.searchBasicModel(unit.getIndexControlModel());
         if (model == null) {
+            Log.e(TAG, "ConfigSlideFreeFaderOne: 未找到对应的控制模型");
+            return;
+        }
+        if (model.getDataBytes() == null || model.getDataBytes().length < 1) {
+            Log.e(TAG, "ConfigSlideFreeFaderOne: model.getDataBytes为NULL或长度异常");
             return;
         }
         //获取控件引用
-        SeekBar faderSeekBar = view.findViewById(R.id.ControlFaderSeekBar);
-        ImageView targetIcon = view.findViewById(R.id.ControlTargetIcon);
+        SeekBar faderSeekBar = view.findViewById(R.id.control_fader_seek_bar);
+        ImageView targetIcon = view.findViewById(R.id.control_target_icon);
         if (faderSeekBar == null || targetIcon == null) {
+            Log.e(TAG, "ConfigSlideFreeFaderOne: 未找到对应的控件");
             return;
         }
         //根据DataList保存的内容更新视图
@@ -149,7 +158,7 @@ public class BluetoothUI {
         try (InputStream iconInput = context.getAssets().open("bluetoothserviceicon/btsu" + unit.getServiceId() + ".png")) {
             bitmapTargetIcon = BitmapFactory.decodeStream(iconInput);
         } catch (IOException e) {
-            return;
+            Log.e(TAG, "ConfigSlideFreeFaderOne: 加载图标失败 ServiceId=" + unit.getServiceId());
         }
         if (bitmapTargetIcon != null) {
             targetIcon.setImageBitmap(bitmapTargetIcon);
@@ -158,16 +167,22 @@ public class BluetoothUI {
         byte[] minData = model.getMinDataValue();
         byte[] maxData = model.getMaxDataValue();
         byte[] nowData = model.getDataBytes();
-        if (minData != null && maxData != null && nowData != null) {
+
+        if (minData == null && maxData == null) {
+            minData = new byte[1];
+            maxData = new byte[1];
+            maxData[0] = 100;
+        }
+
+        if (nowData != null && minData != null && maxData != null && minData.length > 0 && maxData.length > 0 && nowData.length > 0) {
             BigInteger lower;
             BigInteger upper;
             BigInteger nowValue;
-            if(StandardSync.stringOf(model.getDataType()).startsWith(StandardSync.PREFIX_SHOW_DATA_TYPE_IS_UINT)){
-                lower = new BigInteger(1,minData);
-                upper = new BigInteger(1,maxData);
-                nowValue = new BigInteger(1,nowData);
-            }
-            else{
+            if (StandardSync.stringOf(model.getDataType()).startsWith(StandardSync.PREFIX_SHOW_DATA_TYPE_IS_UINT)) {
+                lower = new BigInteger(1, minData);
+                upper = new BigInteger(1, maxData);
+                nowValue = new BigInteger(1, nowData);
+            } else {
                 lower = new BigInteger(minData);
                 upper = new BigInteger(maxData);
                 nowValue = new BigInteger(nowData);
@@ -175,30 +190,38 @@ public class BluetoothUI {
 
             if (upper.compareTo(lower) >= 0 && nowValue.compareTo(lower) >= 0 && nowValue.compareTo(upper) <= 0) {
                 BigDecimal range = new BigDecimal(upper.subtract(lower));//计算最小到最大的区间长度
-                //设置推子显示当前数据指代的进度
+                //设置数据同步更新推子显示的回调,当数据改变,更新推子位置
+                model.setControlCallback(new ControlBasicModelBluetooth.ControlCallback() {
+                    @Override
+                    public void onDataBytesUpdate() {
+                        if (model.getDataBytes() != null) {
+                            byte[] newData = model.getDataBytes();
+                            BigInteger newValue;
+                            if (StandardSync.stringOf(model.getDataType()).startsWith(StandardSync.PREFIX_SHOW_DATA_TYPE_IS_UINT)) {
+                                newValue = new BigInteger(1, newData);
+                            } else {
+                                newValue = new BigInteger(newData);
+                            }
+                            BigInteger offset = newValue.subtract(lower);//当前的值的偏移量
+                            BigDecimal percentage = new BigDecimal(offset).divide(range, 10, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+                            faderSeekBar.setProgress(percentage.toBigInteger().intValue(), true);
+                        }
+                    }
+                });
+                //初始化推子显示当前数据指代的进度
                 BigInteger offset = nowValue.subtract(lower);//当前的值的偏移量
-                BigDecimal percentage = new BigDecimal(offset)
-                        .divide(range, 10, RoundingMode.HALF_UP)
-                        .multiply(BigDecimal.valueOf(100));
+                BigDecimal percentage = new BigDecimal(offset).divide(range, 10, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
                 faderSeekBar.setProgress(percentage.toBigInteger().intValue(), true);
                 //设置推子的用户操作配置
                 ControlBasicModelBluetooth finalModel = model;
                 BigInteger finalLower = lower;
                 BigInteger finalUpper = upper;
+                final int[] progressNow = {0};
                 faderSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     @Override
                     public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                         if (fromUser) {
-                            BigDecimal setRate = new BigDecimal(progress)
-                                    .divide(BigDecimal.valueOf(100), 10, RoundingMode.HALF_UP);
-                            BigInteger setValue = setRate.multiply(range).toBigInteger().add(finalLower);
-                            if (setValue.compareTo(finalLower) >= 0 && setValue.compareTo(finalUpper) <= 0) {
-                                byte[] bytesValue = setValue.toByteArray();
-                                if(bytesValue!=null){
-                                    //如果bytesValue前部含0x00,可能是由于.toByteArray()为避免输出被识别为负数所致,这里不需要这些额外添加的前缀0x00,而应该截去
-                                    bluetoothControl.controlWrite(finalModel,StandardSync.cutZeroInTheFrontOf(bytesValue));
-                                }
-                            }
+                            progressNow[0] = progress;
                         }
                     }
 
@@ -209,13 +232,376 @@ public class BluetoothUI {
 
                     @Override
                     public void onStopTrackingTouch(SeekBar seekBar) {
-
+                        BigDecimal setRate = new BigDecimal(progressNow[0]).divide(BigDecimal.valueOf(100), 10, RoundingMode.HALF_UP);
+                        BigInteger setValue = setRate.multiply(range).toBigInteger().add(finalLower);
+                        if (setValue.compareTo(finalLower) >= 0 && setValue.compareTo(finalUpper) <= 0) {
+                            byte[] bytesValue = setValue.toByteArray();
+                            if (bytesValue != null) {
+                                //如果bytesValue前部含0x00,可能是由于.toByteArray()为避免输出被识别为负数所致,这里不需要这些额外添加的前缀0x00,而应该截去
+                                Log.i(TAG, "ConfigFaderOne: 触发写入");
+                                Log.i(TAG, "ConfigFaderOne: 结果返回：" + bluetoothControl.controlWrite(finalModel, StandardSync.cutZeroInTheFrontOf(bytesValue)));
+                            }
+                        }
                     }
                 });
             }
         }
     }
 
+    /**
+     * (请使用UI线程调用)配置自由单个开关,包括与BluetoothControl的回调式调度配置
+     *
+     * @param view    控件的视图,需要外部预先通过inflater加载好XML视图
+     * @param unit    这个控件的数据保存在的InnerUiUnit实例
+     * @param context 上下文,需要是有Assets访问能力的Activity Fragment等,Assets需要有特定文件资源提供
+     */
+    public void ConfigSwitchOne(View view, InnerUiUnit unit, Context context) {
+        if (view == null || unit == null || context == null) {
+            Log.e(TAG, "ConfigSwitchOne: 参数错误");
+            return;
+        }
+        //获取数据源
+        ControlBasicModelBluetooth model = this.bluetoothControl.searchBasicModel(unit.getIndexControlModel());
+        if (model == null) {
+            Log.e(TAG, "ConfigSwitchOne: 未找到对应的控制模型");
+            return;
+        }
+        if (model.getDataBytes() == null || model.getDataBytes().length < 1) {
+            Log.e(TAG, "ConfigSwitchOne: model.getDataBytes为NULL或长度异常");
+            return;
+        }
+        //获取控件引用
+        MaterialSwitch controlSwitch = view.findViewById(R.id.control_switch);
+        ImageView targetIcon = view.findViewById(R.id.control_target_icon);
+        if (controlSwitch == null || targetIcon == null) {
+            Log.e(TAG, "ConfigSwitchOne: 未找到对应的控件");
+            return;
+        }
+        //设置图标
+        Bitmap bitmapTargetIcon = null;
+        try (InputStream iconInput = context.getAssets().open("bluetoothserviceicon/btsu" + unit.getServiceId() + ".png")) {
+            bitmapTargetIcon = BitmapFactory.decodeStream(iconInput);
+        } catch (IOException e) {
+            Log.e(TAG, "ConfigSwitchOne: 加载图标失败 ServiceId=" + unit.getServiceId());
+        }
+        if (bitmapTargetIcon != null) {
+            targetIcon.setImageBitmap(bitmapTargetIcon);
+        }
+        //设置初始状态
+        if (model.getDataBytes() != null) {
+            controlSwitch.setChecked(model.getDataBytes()[0] != 0);
+        }
+        //数据更新同步到控件显示
+        model.setControlCallback(new ControlBasicModelBluetooth.ControlCallback() {
+            @Override
+            public void onDataBytesUpdate() {
+                if (model.getDataBytes() != null) {
+                    controlSwitch.setChecked(model.getDataBytes()[0] != 0);
+                }
+            }
+        });
+        //控件操作写入数据
+        controlSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            byte[] writeData = new byte[1];
+            writeData[0] = (byte) (isChecked ? 1 : 0);
+            Log.i(TAG, "ConfigSwitchOne: 触发写入");
+            Log.i(TAG, "ConfigSwitchOne: 结果返回：" + bluetoothControl.controlWrite(model, writeData));
+        });
+
+    }
+
+    /**
+     * (请使用UI线程调用)配置自由单个按钮,包括与BluetoothControl的回调式调度配置
+     *
+     * @param view    控件的视图,需要外部预先通过inflater加载好XML视图
+     * @param unit    这个控件的数据保存在的InnerUiUnit实例
+     * @param context 上下文,需要是有Assets访问能力的Activity Fragment等,Assets需要有特定文件资源提供
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    public void ConfigButtonOne(View view, InnerUiUnit unit, Context context) {
+        if (view == null || unit == null || context == null) {
+            Log.e(TAG, "ConfigButtonOne: 参数错误");
+            return;
+        }
+        //获取数据源
+        ControlBasicModelBluetooth model = this.bluetoothControl.searchBasicModel(unit.getIndexControlModel());
+        if (model == null) {
+            Log.e(TAG, "ConfigButtonOne: 未找到对应的控制模型");
+            return;
+        }
+        if (model.getDataBytes() == null || model.getDataBytes().length < 1) {
+            Log.e(TAG, "ConfigButtonOne: model.getDataBytes为NULL或长度异常");
+            return;
+        }
+        //获取控件引用
+        MaterialButton controlButton = view.findViewById(R.id.control_button);
+        ImageView targetIcon = view.findViewById(R.id.control_target_icon);
+        if (controlButton == null || targetIcon == null) {
+            Log.e(TAG, "ConfigButtonOne: 未找到对应的控件");
+            return;
+        }
+        //设置图标
+        Bitmap bitmapTargetIcon = null;
+        try (InputStream iconInput = context.getAssets().open("bluetoothserviceicon/btsu" + unit.getServiceId() + ".png")) {
+            bitmapTargetIcon = BitmapFactory.decodeStream(iconInput);
+        } catch (IOException e) {
+            Log.e(TAG, "ConfigButtonOne: 加载图标失败 ServiceId=" + unit.getServiceId());
+        }
+        if (bitmapTargetIcon != null) {
+            targetIcon.setImageBitmap(bitmapTargetIcon);
+        }
+
+
+        controlButton.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    // 按下时发送数据
+                    byte[] writeDataDown = new byte[1];
+                    writeDataDown[0] = 1;
+                    Log.i(TAG, "ConfigButtonOne: 按下触发写入");
+                    Log.i(TAG, "ConfigButtonOne: 结果返回：" + bluetoothControl.controlWrite(model, writeDataDown));
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    // 松开时发送数据
+                    byte[] writeDataUp = new byte[1];
+                    writeDataUp[0] = 0;
+                    Log.i(TAG, "ConfigButtonOne: 松开触发写入");
+                    Log.i(TAG, "ConfigButtonOne: 结果返回：" + bluetoothControl.controlWrite(model, writeDataUp));
+                    break;
+            }
+            return false;
+        });
+
+    }
+
+    /**
+     * (请使用UI线程调用)配置文本输入控制组件,包括与BluetoothControl的回调式调度配置
+     *
+     * @param view    控件的视图,需要外部预先通过inflater加载好XML视图
+     * @param unit    这个控件的数据保存在的InnerUiUnit实例
+     * @param context 上下文,需要是有Assets访问能力的Activity Fragment等,Assets需要有特定文件资源提供
+     */
+    public void ConfigInputText(View view, InnerUiUnit unit, Context context) {
+        if (view == null || unit == null || context == null) {
+            Log.e(TAG, "ConfigInputText: 参数错误");
+            return;
+        }
+
+        //获取数据源
+        ControlBasicModelBluetooth model = this.bluetoothControl.searchBasicModel(unit.getIndexControlModel());
+        if (model == null) {
+            Log.e(TAG, "ConfigInputText: 未找到对应的控制模型");
+            return;
+        }
+        if (model.getDataBytes() == null || model.getDataBytes().length < 1) {
+            Log.w(TAG, "ConfigInputText: model.getDataBytes为NULL或长度异常，可能设置了禁止读取权限");
+        }
+
+        //获取控件引用
+        TextView controlTextInput = view.findViewById(R.id.control_text_input);
+        LinearLayout controlTextInputContainer = view.findViewById(R.id.control_text_input_container);
+        ImageView targetIcon = view.findViewById(R.id.control_target_icon);
+        if (controlTextInput == null || controlTextInputContainer == null || targetIcon == null) {
+            Log.e(TAG, "ConfigInputText: 未找到对应的控件");
+            return;
+        }
+
+        //设置图标
+        Bitmap bitmapTargetIcon = null;
+        try (InputStream iconInput = context.getAssets().open("bluetoothserviceicon/btsu" + unit.getServiceId() + ".png")) {
+            bitmapTargetIcon = BitmapFactory.decodeStream(iconInput);
+        } catch (IOException e) {
+            Log.e(TAG, "ConfigInputText: 加载图标失败 ServiceId=" + unit.getServiceId());
+        }
+        if (bitmapTargetIcon != null) {
+            targetIcon.setImageBitmap(bitmapTargetIcon);
+        }
+
+        controlTextInput.post(() -> {
+            controlTextInput.setSelected(true);
+        });
+
+        //设置输入弹窗
+        controlTextInputContainer.setOnClickListener(v -> {
+            View dialogView = LayoutInflater.from(context).inflate(R.layout.dialog_text_input, null);
+            TextInputEditText edit = dialogView.findViewById(R.id.input_edit_text);
+            edit.setText(controlTextInput.getText());
+            final String[] tempTextHolder = new String[1];
+            new MaterialAlertDialogBuilder(context)
+                    .setView(dialogView)
+                    .setTitle("编辑内容")
+                    .setPositiveButton("确定", (dialog, which) -> {
+                        tempTextHolder[0] = edit.getText() != null ? edit.getText().toString() : "";
+                    })
+                    .setNegativeButton("取消", null)
+                    .setOnDismissListener(dialog -> {
+                        if(tempTextHolder[0] != null){
+                            String inputText = tempTextHolder[0];
+                            Log.i(TAG, "ConfigInputText: 新的输入内容: " + inputText);
+                            controlTextInput.setSelected(false);
+                            controlTextInput.setText(inputText);
+                            controlTextInput.postOnAnimation(() -> {
+                                controlTextInput.setSelected(true);
+                                Log.i(TAG, "ConfigInputText: marquee run isShown = " + controlTextInput.isShown() + " text=" + controlTextInput.getText());
+                            });
+                            tempTextHolder[0] = null;
+                        }
+                    })
+                    .show();
+        });
+
+        //设置发送按钮
+        MaterialButton sendButton = view.findViewById(R.id.control_button);
+        if (sendButton != null) {
+            sendButton.setOnClickListener(v -> {
+                String textToSend = controlTextInput.getText() != null ? controlTextInput.getText().toString() : "";
+                byte[] dataToSend = textToSend.getBytes(StandardCharsets.UTF_8);
+                Log.i(TAG, "ConfigInputText: 触发写入");
+                Log.i(TAG, "ConfigInputText: 结果返回：" + bluetoothControl.controlWrite(model, dataToSend));
+            });
+        }
+
+    }
+
+
+    /**
+     * (请使用UI线程调用)配置蓝牙MIDI,包括与BluetoothControl的回调式调度配置
+     *
+     * @param view    控件视图
+     * @param unit    这个控件的数据保存在的InnerUiUnit实例
+     * @param context 上下文,需要是有Assets访问能力的Activity Fragment等,Assets需要有特定文件资源提供
+     */
+    @SuppressLint("MissingPermission")
+    public void ConfigBleMidi(View view, InnerUiUnit unit, Context context) {
+        if (view == null || unit == null || context == null) {
+            Log.e(TAG, "ConfigBleMidi: 参数错误");
+            return;
+        }
+
+        ControlBasicModelBluetooth model = this.bluetoothControl.searchBasicModel(unit.getIndexControlModel());
+        if (model == null) {
+            Log.e(TAG, "ConfigBleMidi: 未找到对应的控制模型");
+            return;
+        }
+        if (model.getDataBytes() == null || model.getDataBytes().length < 1) {
+            Log.e(TAG, "ConfigBleMidi: model.getDataBytes为NULL或长度异常");
+            return;
+        }
+
+        ImageView targetIcon = view.findViewById(R.id.control_target_icon);
+        PianoChartView pianoChartView = view.findViewById(R.id.control_piano_chart);
+        if (targetIcon == null || pianoChartView == null ) {
+            Log.e(TAG, "ConfigBleMidi: 未找到对应的控件");
+            return;
+        }
+
+        //设置图标
+        Bitmap bitmapTargetIcon = null;
+        try (InputStream iconInput = context.getAssets().open("bluetoothserviceicon/btsu" + unit.getServiceId() + ".png")) {
+            bitmapTargetIcon = BitmapFactory.decodeStream(iconInput);
+        } catch (IOException e) {
+            Log.e(TAG, "ConfigBleMidi: 加载图标失败 ServiceId=" + unit.getServiceId());
+        }
+        if (bitmapTargetIcon != null) {
+            targetIcon.setImageBitmap(bitmapTargetIcon);
+        }
+
+
+        /// 按键映射规则：
+        /// 键盘第1个键字节值 0x30(十进制48)，依次递增
+        /// 控件识别琴键范围 0~23，超出范围自动过滤
+
+        //让首键 0x30(48) 对应控件0号键
+        final int BASE_MIDI = 48;
+
+        //控件总键数，有效下标 0 ~ 23
+        final int MAX_KEY = 24;
+
+        // 全局按键状态数组：记录 0~23 键按住/松开状态
+        // true = 按键按下/长按  false = 按键抬起
+        final List<AtomicBoolean> keyStatus = new ArrayList<>(MAX_KEY);
+        for (int i = 0; i < MAX_KEY; i++) {
+            keyStatus.add(new AtomicBoolean(false));
+        }
+
+        //设置控制回调
+        model.setControlCallback(new ControlBasicModelBluetooth.ControlCallback() {
+            @Override
+            public synchronized void onDataBytesUpdate() {
+                if (model.getDataBytes() != null) {
+                    byte[] data = model.getDataBytes();
+
+                    // BLE-MIDI 数据前两字节为协议头，从第3位开始解析
+                    if (data.length < 3) return;
+                    int pos = 2, status = -1;
+
+                    // 循环解析数据，兼容 MIDI Running Status 格式
+                    while (pos < data.length) {
+                        int b = data[pos] & 0xFF;
+                        // 识别状态字节（最高位为1），更新指令状态
+                        if ((b & 0x80) != 0) {
+                            status = b;
+                            pos++;
+                        }
+
+                        // 状态异常或数据长度不足，终止解析
+                        if (status == -1 || pos + 1 >= data.length) break;
+
+                        // 取出音符编号、力度，&0xFF 转为无符号十进制
+                        int midiNote = data[pos] & 0xFF;
+                        int vel = data[pos + 1] & 0xFF;
+                        pos += 2;
+                        int cmd = status & 0xF0;
+
+                        // 换算为控件对应的琴键序号
+                        int keyNum = midiNote - BASE_MIDI;
+
+                        // 只处理 0~23 范围内的按键，其余直接跳过
+                        if (keyNum < 0 || keyNum >= MAX_KEY) {
+                            continue;
+                        }
+
+                        // 处理按下/抬起事件，更新全局状态
+                        if (cmd == 0x90) {
+                            // 力度大于0：按键按下
+                            if (vel > 0) {
+                                keyStatus.get(keyNum).set(true);
+                            }
+                            // 力度为0：等效按键抬起
+                            else {
+                                keyStatus.get(keyNum).set(false);
+                            }
+                        }
+
+                        // 标准抬键指令，更新状态为抬起
+                        else if (cmd == 0x80) {
+                            keyStatus.get(keyNum).set(false);
+                        }
+                    }
+                    // 根据全局状态，组装所有当前按住的按键
+                    List<Integer> tempList = new ArrayList<>();
+                    for (int i = 0; i < MAX_KEY; i++) {
+                        if (keyStatus.get(i).get()) {
+                            tempList.add(i);
+                        }
+                    }
+                    // 集合转控件要求的 int 数组
+                    int[] checkedKeys = new int[tempList.size()];
+                    int idx = 0;
+                    for (int k : tempList) {
+                        checkedKeys[idx++] = k;
+                    }
+                    // 刷新界面，点亮对应琴键
+                    pianoChartView.setCheckedKeys(checkedKeys);
+
+                }
+            }
+        });
+
+        //启用Notify
+        this.bluetoothControl.controlEnableNotify(model);
+    }
 
     /**
      * 内部生成式UI单元,一个小控件对应一个单元,生成式UI由多个单元组成
@@ -224,20 +610,17 @@ public class BluetoothUI {
         private int indexControlModel;//控制模型的索引位置,用于在BluetoothControl实例获取控制模型
         private int controlWay;//控制方式
 
-        private int serviceId;//服务ID(规定值为其服务简化16位服务UUID的值减去标准定义的第一个服务的简化16位服务UUID的值)
-        private int characteristicId;//特征ID(规定值为其特征简化16位特征UUID的值减去标准定义的第一个特征的简化16位服务UUID的值)
-
-        private final static int DEFAULT_SERVICE_ID = 48;
-        private final static int DEFAULT_CHARACTERISTIC_ID = 0;
+        private int serviceId;//服务ID(内部标识,不等于任何UUID,规定值为其服务简化16位服务UUID的值减去标准定义的第一个服务的简化16位服务UUID的值)
+        private int characteristicId;//特征ID(内部标识,规定值为其特征简化16位特征UUID的值减去标准定义的第一个特征的简化16位服务UUID的值)
 
 
         /**
          * 构造方法
          *
-         * @param indexControlModel    控制模型的索引位置,用于在BluetoothControl实例获取控制模型
-         * @param controlWay           控制方式ID(推子,按钮,开关等)
-         * @param serviceId        服务ID(规定值为服务简化16位服务UUID的值减去标准定义的第一个服务的简化16位服务UUID的值)
-         * @param characteristicId 特征ID(规定值为特征简化16位服务UUID的值减去标准定义的第一个特征的简化16位服务UUID的值)
+         * @param indexControlModel 控制模型的索引位置,用于在BluetoothControl实例获取控制模型
+         * @param controlWay        控制方式ID(推子,按钮,开关等)
+         * @param serviceId         (内部标识,不等于任何UUID,规定值为其服务简化16位服务UUID的值减去标准定义的第一个服务的简化16位服务UUID的值)
+         * @param characteristicId  特征ID(内部标识,规定值为其特征简化16位特征UUID的值减去标准定义的第一个特征的简化16位服务UUID的值)
          */
         public InnerUiUnit(int indexControlModel, int controlWay, int serviceId, int characteristicId) {
             this.indexControlModel = indexControlModel;
@@ -249,58 +632,57 @@ public class BluetoothUI {
         /**
          * 通过自身数据制作对应内部生成式UI单元的View视图
          *
+         * @param control      对应BluetoothControl实例
          * @param root         需要附加到的根视图,不需要时可以为null
          * @param attachToRoot 是否需要附加到根视图,当root==null时,此参数无效
          * @param context      上下文,需要有提供LayoutInflater实例的能力,不需要相关布局XML提供的能力
          * @return 内部生成式UI单元的View视图
          */
-        @SuppressLint("ResourceType")
+        @SuppressLint({"ResourceType", "SetTextI18n"})
         @Nullable
-        public View makeUnitView(@Nullable ViewGroup root, boolean attachToRoot, Context context) {
-            View unitView = null;
+        public View makeUnitView(@Nullable BluetoothControl control, @Nullable ViewGroup root, boolean attachToRoot, Context context) {
+            View unitView;
             LayoutInflater inflater = LayoutInflater.from(context);
+
+            Log.w(TAG, "makeUnitView: 准备创建UI单元 indexControlModel=" + this.indexControlModel + " controlWay=" + this.controlWay + " serviceId=" + this.serviceId + " characteristicId=" + this.characteristicId);
+
             switch (this.getControlWay()) {
-//                    case CONTROL_WAY_INPUT_BYTE -> {
-//
-//                    }
-//                    case CONTROL_WAY_INPUT_BYTES -> {
-//
-//                    }
-//                    case CONTROL_WAY_INPUT_TEXT -> {
-//
-//                    }
-//                    case CONTROL_WAY_STRUCT ->{
-//
-//                    }
-//                    case CONTROL_WAY_BUTTON_ONE ->{
-//
-//                    }
-//                    case CONTROL_WAY_BUTTONS_MAP_BYTE_BIN ->{
-//
-//                    }
-//                    case CONTROL_WAY_BUTTONS_MAP_BYTES_BIN ->{
-//
-//                    }
-//                    case CONTROL_WAY_SWITCH_ONE ->{
-//
-//                    }
-//                    case CONTROL_WAY_SWITCHES_MAP_BYTE_BIN ->{
-//
-//                    }
-//                    case CONTROL_WAY_SWITCHES_MAP_BYTES_BIN ->{
-//
-//                    }
-//                    case CONTROL_WAY_SELECT_PATTERN_VALUE ->{
-//
-//                    }
+
                 case CONTROL_WAY_SLIDE_FREE_FADER_ONE -> {
-                    unitView = inflater.inflate(R.layout.fader_show_control, root, attachToRoot);
-                    ViewConfigSlideFreeFaderOne(unitView, this, context);
+                    unitView = inflater.inflate(R.layout.fader_control, root, attachToRoot);
+                    ConfigSlideFreeFaderOne(unitView, this, context);
                 }
+
+                case CONTROL_WAY_SWITCH_ONE -> {
+                    unitView = inflater.inflate(R.layout.switch_control, root, attachToRoot);
+                    ConfigSwitchOne(unitView, this, context);
+                }
+
+                case CONTROL_WAY_BUTTON_ONE -> {
+                    unitView = inflater.inflate(R.layout.button_control, root, attachToRoot);
+                    ConfigButtonOne(unitView, this, context);
+                }
+
+                case CONTROL_WAY_INPUT_TEXT -> {
+                    unitView = inflater.inflate(R.layout.input_text_control, root, attachToRoot);
+                    ConfigInputText(unitView, this, context);
+                }
+
+                case CONTROL_WAY_BLE_MIDI -> {
+                    unitView = inflater.inflate(R.layout.ble_midi_control, root, attachToRoot);
+                    ConfigBleMidi(unitView, this, context);
+                }
+
                 default -> {
-                    unitView = new TextView(context);
+                    unitView = inflater.inflate(R.layout.not_support_control, root, attachToRoot);
+                    if (control != null) {
+                        TextView info = unitView.findViewById(R.id.control_error_info);
+                        info.setText(context.getString(R.string.not_support_control_chinese) + " - " + StandardSync.getBluetoothSimplifiedUuid(control.searchBasicModel(this.indexControlModel).getUuidService(), true, true) + " - " + StandardSync.getBluetoothSimplifiedUuid(control.searchBasicModel(this.indexControlModel).getUuidCharacteristic(), true, true));
+                        info.setSingleLine();
+                    }
                 }
             }
+
             return unitView;
         }
 
